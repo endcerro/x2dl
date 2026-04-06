@@ -56,6 +56,12 @@ class SoundCloudHandler(SourceHandler):
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
+            "writethumbnail" : True,
+            "postprocessors": [
+                {
+                    "key": "EmbedThumbnail",
+                }
+            ]
             # No postprocessors — raw file, conversion comes later
         }
 
