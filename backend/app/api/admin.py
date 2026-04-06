@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +18,7 @@ ADMIN_SECRET = "x2dl-admin-bootstrap"
 @router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 async def create_user(
     body: UserCreate,
-    admin_secret: str = "",
+    admin_secret: str = Query(default=""),
     db: AsyncSession = Depends(get_db),
 ):
     """Create a new user (admin only — requires admin_secret query param)."""

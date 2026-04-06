@@ -23,9 +23,9 @@ import { useNavigate } from "react-router-dom";
  */
 
 const SOUNDCLOUD_TRACK =
-  "https://soundcloud.com/martingarrix/martin-garrix-animals";
+  "https://soundcloud.com/odymel/odymel-hot-stuff-1";
 const SOUNDCLOUD_PLAYLIST =
-  "https://soundcloud.com/martingarrix/sets/animals";
+  "https://soundcloud.com/wzkr222/sets/chill";
 
 const TEST_DEFS = [
   {
