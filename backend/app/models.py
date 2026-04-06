@@ -58,6 +58,13 @@ class DownloadJob(Base):
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Playlist support: parent job links child tracks to the original submission
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("download_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    is_playlist: Mapped[bool] = mapped_column(default=False)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -70,3 +77,12 @@ class DownloadJob(Base):
     # converted_filename: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="downloads")
+    children: Mapped[list["DownloadJob"]] = relationship(
+        back_populates="parent",
+        foreign_keys="[DownloadJob.parent_id]",
+    )
+    parent: Mapped["DownloadJob | None"] = relationship(
+        back_populates="children",
+        remote_side="[DownloadJob.id]",
+        foreign_keys="[DownloadJob.parent_id]",
+    )

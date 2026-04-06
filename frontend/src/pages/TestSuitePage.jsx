@@ -103,18 +103,19 @@ const TEST_DEFS = [
     id: "submit-track",
     name: "Submit Single Track",
     description:
-      `Submits a real SoundCloud track URL (${SOUNDCLOUD_TRACK}) and verifies the API returns HTTP 201 with a job object in "pending" status. Does NOT wait for download completion — that's tested separately. Confirms the queue submission pipeline works.`,
+      `Submits a real SoundCloud track URL (${SOUNDCLOUD_TRACK}) and verifies the API returns HTTP 201 with a jobs array containing one job in "pending" status. Confirms the queue submission pipeline works.`,
     run: async ({ api, log, cleanup }) => {
       log(`POST /api/downloads — ${SOUNDCLOUD_TRACK}`);
       const { data, status } = await api.post("/downloads", {
         url: SOUNDCLOUD_TRACK,
       });
-      log(`Status ${status}, Job ID: ${data.id}, State: ${data.status}`);
-      cleanup.push(data.id);
-      if (status === 201 && data.id && data.source === "soundcloud") {
+      log(`Status ${status}, track_count: ${data.track_count}, is_playlist: ${data.is_playlist}`);
+      const job = data.jobs[0];
+      cleanup.push(job.id);
+      if (status === 201 && job.id && job.source === "soundcloud" && !data.is_playlist) {
         return {
           pass: true,
-          detail: `Job created: ${data.id.slice(0, 8)}… (${data.status})`,
+          detail: `Job created: ${job.id.slice(0, 8)}… (${job.status})`,
         };
       }
       return { pass: false, detail: `Unexpected response: ${JSON.stringify(data)}` };
@@ -127,9 +128,10 @@ const TEST_DEFS = [
       `Submits a SoundCloud track URL, then polls the job status every 2 seconds for up to 120 seconds, waiting for it to reach "completed". Once done, verifies the job has a title, filename, and file_size. This is the core happy-path test — it exercises the full pipeline: API → Celery → yt-dlp → file on disk.`,
     run: async ({ api, log, cleanup }) => {
       log(`Submitting track: ${SOUNDCLOUD_TRACK}`);
-      const { data: job } = await api.post("/downloads", {
+      const { data } = await api.post("/downloads", {
         url: SOUNDCLOUD_TRACK,
       });
+      const job = data.jobs[0];
       cleanup.push(job.id);
       log(`Job ${job.id.slice(0, 8)}… created, polling for completion...`);
 
@@ -167,9 +169,10 @@ const TEST_DEFS = [
       "After a track download completes, requests the actual audio file via GET /downloads/{id}/file. Verifies the response is a binary blob with a Content-Type and non-zero size. Confirms the file serving pipeline works and the file is actually on disk.",
     run: async ({ api, log, cleanup }) => {
       log("Submitting track for file retrieval test...");
-      const { data: job } = await api.post("/downloads", {
+      const { data } = await api.post("/downloads", {
         url: SOUNDCLOUD_TRACK,
       });
+      const job = data.jobs[0];
       cleanup.push(job.id);
 
       // Wait for completion
@@ -217,9 +220,10 @@ const TEST_DEFS = [
       "Creates a download job, then immediately deletes it via DELETE /downloads/{id}. After deletion, attempts to GET the job again and expects a 404. Verifies the cleanup path works — important since files are stored on disk.",
     run: async ({ api, log }) => {
       log("Creating a job to delete...");
-      const { data: job } = await api.post("/downloads", {
+      const { data } = await api.post("/downloads", {
         url: SOUNDCLOUD_TRACK,
       });
+      const job = data.jobs[0];
       log(`Created job ${job.id.slice(0, 8)}…, deleting...`);
 
       await api.delete(`/downloads/${job.id}`);
@@ -238,41 +242,54 @@ const TEST_DEFS = [
   },
   {
     id: "playlist-url",
-    name: "Playlist URL Handling",
+    name: "Playlist Expansion",
     description:
-      `Submits a SoundCloud playlist/set URL (${SOUNDCLOUD_PLAYLIST}). Since the downloader is configured with noplaylist: True, this tests how the system handles playlist URLs — it should either download just the first track or reject gracefully. Verifies the app doesn't crash or hang on playlist input.`,
+      `Submits a SoundCloud playlist/set URL (${SOUNDCLOUD_PLAYLIST}). The API should expand it into individual track jobs. Verifies that is_playlist is true, multiple jobs are returned, and at least one completes successfully.`,
     run: async ({ api, log, cleanup }) => {
       log(`Submitting playlist URL: ${SOUNDCLOUD_PLAYLIST}`);
       try {
-        const { data: job, status } = await api.post("/downloads", {
+        const { data, status } = await api.post("/downloads", {
           url: SOUNDCLOUD_PLAYLIST,
         });
-        cleanup.push(job.id);
-        log(`Job created: ${job.id.slice(0, 8)}… — waiting for result...`);
+        log(`Status ${status}, is_playlist: ${data.is_playlist}, track_count: ${data.track_count}`);
 
-        const result = await waitForJob(api, job.id, log);
-        if (!result) return { pass: false, detail: "Timed out" };
+        if (!data.is_playlist || data.track_count < 2) {
+          return {
+            pass: false,
+            detail: `Expected playlist with multiple tracks, got track_count=${data.track_count}`,
+          };
+        }
+
+        // Track all job IDs for cleanup
+        for (const job of data.jobs) {
+          cleanup.push(job.id);
+        }
+
+        // Wait for the first track to complete as a smoke test
+        const firstJob = data.jobs[0];
+        log(`Waiting for first track ${firstJob.id.slice(0, 8)}… to complete...`);
+        const result = await waitForJob(api, firstJob.id, log);
+
+        if (!result) {
+          return { pass: false, detail: "Timed out waiting for first track" };
+        }
 
         if (result.status === "completed") {
           return {
             pass: true,
-            detail: `Playlist URL handled — downloaded "${result.title}" (noplaylist mode)`,
+            detail: `Playlist expanded into ${data.track_count} tracks — first: "${result.title}"`,
           };
         }
-        if (result.status === "failed") {
-          return {
-            pass: true,
-            detail: `Playlist URL correctly failed: ${result.error_message?.slice(0, 100)}`,
-          };
-        }
-        return { pass: false, detail: `Unexpected final status: ${result.status}` };
+
+        return {
+          pass: false,
+          detail: `First track failed: ${result.error_message?.slice(0, 100)}`,
+        };
       } catch (err) {
         const status = err.response?.status;
-        if (status === 400) {
-          log("Rejected at submission level");
-          return { pass: true, detail: "Playlist URL rejected at validation" };
-        }
-        return { pass: false, detail: `Unexpected error: ${err.message}` };
+        const detail = err.response?.data?.detail || err.message;
+        log(`Error: ${status} — ${detail}`);
+        return { pass: false, detail: `Submission failed: ${detail}` };
       }
     },
   },
@@ -287,11 +304,13 @@ const TEST_DEFS = [
         api.post("/downloads", { url: SOUNDCLOUD_TRACK }),
         api.post("/downloads", { url: SOUNDCLOUD_TRACK }),
       ]);
-      cleanup.push(r1.data.id, r2.data.id);
-      log(`Job 1: ${r1.data.id.slice(0, 8)}…`);
-      log(`Job 2: ${r2.data.id.slice(0, 8)}…`);
+      const job1 = r1.data.jobs[0];
+      const job2 = r2.data.jobs[0];
+      cleanup.push(job1.id, job2.id);
+      log(`Job 1: ${job1.id.slice(0, 8)}…`);
+      log(`Job 2: ${job2.id.slice(0, 8)}…`);
 
-      if (r1.data.id !== r2.data.id) {
+      if (job1.id !== job2.id) {
         return {
           pass: true,
           detail: "Two independent jobs created for the same URL",

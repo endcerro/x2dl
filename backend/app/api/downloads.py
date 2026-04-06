@@ -9,23 +9,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.models import User, DownloadJob, JobStatus
-from app.schemas import DownloadRequest, DownloadJobOut, DownloadJobList
+from app.schemas import (
+    DownloadRequest,
+    DownloadJobOut,
+    DownloadJobList,
+    DownloadSubmitResponse,
+)
 from app.auth.jwt import get_current_user
-from app.services.downloader import detect_source
+from app.services.downloader import detect_source, extract_track_urls
 from app.worker import task_download
 
 settings = get_settings()
 router = APIRouter(prefix="/downloads", tags=["downloads"])
 
+# Hard limit on tracks per playlist to prevent abuse
+MAX_PLAYLIST_TRACKS = 50
 
-@router.post("", response_model=DownloadJobOut, status_code=status.HTTP_201_CREATED)
+
+@router.post("", response_model=DownloadSubmitResponse, status_code=status.HTTP_201_CREATED)
 async def submit_download(
     body: DownloadRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Submit a URL for download."""
-    # Detect source
+    """Submit a URL for download. Playlists are split into individual track jobs."""
+    # Validate source
     try:
         source = detect_source(body.url)
     except ValueError:
@@ -34,21 +42,67 @@ async def submit_download(
             detail="Unsupported URL. Currently only SoundCloud links are supported.",
         )
 
-    # Create job
-    job = DownloadJob(
-        user_id=user.id,
-        url=body.url,
-        source=source,
-        status=JobStatus.PENDING,
-    )
-    db.add(job)
+    # Extract individual track URLs (handles both single tracks and playlists)
+    try:
+        track_urls = extract_track_urls(body.url)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Could not extract tracks from URL: {str(exc)[:200]}",
+        )
+
+    is_playlist = len(track_urls) > 1
+
+    if is_playlist and len(track_urls) > MAX_PLAYLIST_TRACKS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Playlist has {len(track_urls)} tracks, max is {MAX_PLAYLIST_TRACKS}.",
+        )
+
+    # For playlists, create a parent job first
+    parent_job = None
+    if is_playlist:
+        parent_job = DownloadJob(
+            user_id=user.id,
+            url=body.url,
+            source=source,
+            status=JobStatus.COMPLETED,
+            is_playlist=True,
+            title=f"Playlist ({len(track_urls)} tracks)",
+        )
+        db.add(parent_job)
+        await db.flush()  # Get the parent ID before creating children
+
+    # Create one job per track
+    jobs = []
+    for track_url in track_urls:
+        job = DownloadJob(
+            user_id=user.id,
+            url=track_url,
+            source=source,
+            status=JobStatus.PENDING,
+            parent_id=parent_job.id if parent_job else None,
+        )
+        db.add(job)
+        jobs.append(job)
+
     await db.commit()
-    await db.refresh(job)
 
-    # Dispatch to Celery
-    task_download.delay(str(job.id))
+    # Refresh all to get generated IDs
+    for job in jobs:
+        await db.refresh(job)
+    if parent_job:
+        await db.refresh(parent_job)
 
-    return job
+    # Dispatch each track to Celery
+    for job in jobs:
+        task_download.delay(str(job.id))
+
+    return DownloadSubmitResponse(
+        jobs=jobs,
+        is_playlist=is_playlist,
+        track_count=len(jobs),
+    )
 
 
 @router.get("", response_model=DownloadJobList)
@@ -59,10 +113,14 @@ async def list_downloads(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """List the current user's download jobs."""
-    query = select(DownloadJob).where(DownloadJob.user_id == user.id)
+    """List the current user's download jobs (track jobs only, not playlist parents)."""
+    query = select(DownloadJob).where(
+        DownloadJob.user_id == user.id,
+        DownloadJob.is_playlist == False,  # noqa: E712 — SQLAlchemy requires ==
+    )
     count_query = select(func.count()).select_from(DownloadJob).where(
-        DownloadJob.user_id == user.id
+        DownloadJob.user_id == user.id,
+        DownloadJob.is_playlist == False,  # noqa: E712
     )
 
     if status_filter:
@@ -141,7 +199,9 @@ async def delete_download(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Delete a download job (and its file if it exists)."""
+    """Delete a download job (and its file if it exists).
+    Deleting a playlist parent also deletes all child track jobs.
+    """
     result = await db.execute(
         select(DownloadJob).where(
             DownloadJob.id == job_id, DownloadJob.user_id == user.id
@@ -151,7 +211,20 @@ async def delete_download(
     if job is None:
         raise HTTPException(status_code=404, detail="Download not found")
 
-    # Clean up file if it exists
+    # If this is a playlist parent, delete all child jobs first
+    if job.is_playlist:
+        children_result = await db.execute(
+            select(DownloadJob).where(DownloadJob.parent_id == job.id)
+        )
+        children = children_result.scalars().all()
+        for child in children:
+            if child.filename:
+                filepath = os.path.join(settings.DOWNLOAD_DIR, child.filename)
+                if os.path.exists(filepath):
+                    os.remove(filepath)
+            await db.delete(child)
+
+    # Clean up file if it exists (for track jobs)
     if job.filename:
         filepath = os.path.join(settings.DOWNLOAD_DIR, job.filename)
         if os.path.exists(filepath):

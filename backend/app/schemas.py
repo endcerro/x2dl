@@ -55,6 +55,8 @@ class DownloadJobOut(BaseModel):
     filename: str | None
     file_size: int | None
     error_message: str | None
+    parent_id: uuid.UUID | None = None
+    is_playlist: bool = False
     created_at: datetime
     completed_at: datetime | None
 
@@ -62,3 +64,10 @@ class DownloadJobOut(BaseModel):
 class DownloadJobList(BaseModel):
     jobs: list[DownloadJobOut]
     total: int
+
+
+class DownloadSubmitResponse(BaseModel):
+    """Response for download submission — works for both single tracks and playlists."""
+    jobs: list[DownloadJobOut]
+    is_playlist: bool = False
+    track_count: int

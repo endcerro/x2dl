@@ -54,7 +54,10 @@ export default function DashboardPage() {
     setSubmitError("");
     setSubmitting(true);
     try {
-      await api.post("/downloads", { url: url.trim() });
+      const { data } = await api.post("/downloads", { url: url.trim() });
+      if (data.is_playlist) {
+        setSubmitError("");  // Clear any previous error
+      }
       setUrl("");
       fetchJobs();
     } catch (err) {
@@ -131,7 +134,7 @@ export default function DashboardPage() {
             <input
               style={styles.urlInput}
               type="text"
-              placeholder="Paste a SoundCloud URL..."
+              placeholder="Paste a SoundCloud track or playlist URL..."
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               disabled={submitting}
