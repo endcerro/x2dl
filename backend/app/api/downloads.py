@@ -1,7 +1,7 @@
 import os
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,16 +18,33 @@ from app.schemas import (
 from app.auth.jwt import get_current_user
 from app.services.downloader import detect_source, extract_track_urls
 from app.worker import task_download
+from app.rate_limit import limiter
 
 settings = get_settings()
 router = APIRouter(prefix="/downloads", tags=["downloads"])
+
+
+def _safe_filepath(filename: str) -> str:
+    """Resolve a download filename to a safe absolute path within DOWNLOAD_DIR.
+
+    Strips directory components to prevent path-traversal attacks.
+    """
+    safe_name = os.path.basename(filename)
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    resolved = os.path.realpath(os.path.join(settings.DOWNLOAD_DIR, safe_name))
+    if not resolved.startswith(os.path.realpath(settings.DOWNLOAD_DIR)):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    return resolved
 
 # Hard limit on tracks per playlist to prevent abuse
 MAX_PLAYLIST_TRACKS = 50
 
 
 @router.post("", response_model=DownloadSubmitResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit("15/minute")
 async def submit_download(
+    request: Request,
     body: DownloadRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -179,7 +196,7 @@ async def download_file(
     if not job.filename:
         raise HTTPException(status_code=404, detail="File not available")
 
-    filepath = os.path.join(settings.DOWNLOAD_DIR, job.filename)
+    filepath = _safe_filepath(job.filename)
     if not os.path.exists(filepath):
         raise HTTPException(
             status_code=410,
@@ -188,7 +205,7 @@ async def download_file(
 
     return FileResponse(
         filepath,
-        filename=job.filename,
+        filename=os.path.basename(job.filename),
         media_type="application/octet-stream",
     )
 
@@ -219,14 +236,14 @@ async def delete_download(
         children = children_result.scalars().all()
         for child in children:
             if child.filename:
-                filepath = os.path.join(settings.DOWNLOAD_DIR, child.filename)
+                filepath = _safe_filepath(child.filename)
                 if os.path.exists(filepath):
                     os.remove(filepath)
             await db.delete(child)
 
     # Clean up file if it exists (for track jobs)
     if job.filename:
-        filepath = os.path.join(settings.DOWNLOAD_DIR, job.filename)
+        filepath = _safe_filepath(job.filename)
         if os.path.exists(filepath):
             os.remove(filepath)
 

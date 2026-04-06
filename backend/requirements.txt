@@ -12,3 +12,4 @@ bcrypt==4.2.1
 python-jose[cryptography]==3.3.0
 python-multipart==0.0.20
 yt-dlp==2024.12.23
+slowapi==0.1.9

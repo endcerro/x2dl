@@ -131,7 +131,7 @@ class SoundCloudHandler(SourceHandler):
         )
 
 
-# ── Handler registry ──────────────────────────────────
+# -- Handler registry ----------------------------------
 # Order matters — first match wins
 
 HANDLERS: list[tuple[SourceType, SourceHandler]] = [

@@ -16,7 +16,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 /*
- * ─── Test definitions ───────────────────────────────────────────────
+ * --- Test definitions -----------------------------------------------
  * Each test is { id, name, description, run: async (ctx) => result }
  * ctx provides: { api, user, log, cleanup }
  * run() must return { pass: boolean, detail: string }
@@ -321,7 +321,7 @@ const TEST_DEFS = [
   },
 ];
 
-// ── Helpers ──────────────────────────────────────────────
+// -- Helpers ----------------------------------------------
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -345,7 +345,7 @@ async function waitForJob(apiClient, jobId, log, timeoutMs = 120_000) {
   return null;
 }
 
-// ── Component ────────────────────────────────────────────
+// -- Component --------------------------------------------
 
 export default function TestSuitePage() {
   const { user } = useAuth();
@@ -587,7 +587,7 @@ function StatusIcon({ status, isRunning }) {
   }
 }
 
-// ── Styles ───────────────────────────────────────────────
+// -- Styles -----------------------------------------------
 
 const s = {
   container: {

@@ -2,9 +2,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 from app.database import engine, Base
-from app.api import auth, downloads, admin
+from app.config import get_settings
+from app.rate_limit import limiter
+
+settings = get_settings()
 
 
 @asynccontextmanager
@@ -20,15 +25,25 @@ app = FastAPI(
     description="Download tracks from SoundCloud and more — built for DJs",
     version="0.1.0",
     lifespan=lifespan,
+    # Disable docs in production
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
 )
+
+# -- Rate limiting -----------------------------------------
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173"],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
+# -- Routers -----------------------------------------------
+from app.api import auth, downloads, admin  # noqa: E402
 
 app.include_router(auth.router, prefix="/api")
 app.include_router(downloads.router, prefix="/api")

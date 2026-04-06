@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.models import JobStatus, SourceType
 
 
-# ── Auth ──────────────────────────────────────────────
+# -- Auth ----------------------------------------------
 
 class TokenResponse(BaseModel):
     access_token: str
@@ -13,15 +13,15 @@ class TokenResponse(BaseModel):
 
 
 class TokenRefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(..., min_length=10, max_length=2048)
 
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=256)
 
 
-# ── Users ─────────────────────────────────────────────
+# -- Users ---------------------------------------------
 
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -33,14 +33,22 @@ class UserOut(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(..., min_length=12, max_length=256)
 
 
-# ── Download Jobs ─────────────────────────────────────
+# -- Download Jobs -------------------------------------
 
 class DownloadRequest(BaseModel):
-    url: str
+    url: str = Field(..., min_length=10, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def _must_be_http(cls, v: str) -> str:
+        v = v.strip()
+        if not (v.startswith("http://") or v.startswith("https://")):
+            raise ValueError("URL must start with http:// or https://")
+        return v
 
 
 class DownloadJobOut(BaseModel):

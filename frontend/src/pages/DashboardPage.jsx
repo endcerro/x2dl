@@ -16,6 +16,8 @@ import {
   FlaskConical,
 } from "lucide-react";
 
+const ENABLE_TEST_SUITE = import.meta.env.VITE_ENABLE_TEST_SUITE !== "false";
+
 const STATUS_CONFIG = {
   pending: { icon: Clock, color: "var(--warning)", bg: "var(--warning-dim)", label: "Queued" },
   downloading: { icon: Loader2, color: "var(--info)", bg: "var(--info-dim)", label: "Downloading" },
@@ -116,9 +118,11 @@ export default function DashboardPage() {
           <span style={styles.logoText}>x2dl</span>
         </div>
         <div style={styles.headerRight}>
-          <Link to="/tests" style={styles.testLink} title="Test Suite">
-            <FlaskConical size={15} />
-          </Link>
+          {ENABLE_TEST_SUITE && (
+            <Link to="/tests" style={styles.testLink} title="Test Suite">
+              <FlaskConical size={15} />
+            </Link>
+          )}
           <span style={styles.username}>{user?.username}</span>
           <button onClick={logout} style={styles.logoutBtn} title="Sign out">
             <LogOut size={16} />

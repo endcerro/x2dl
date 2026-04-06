@@ -1,28 +1,32 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import hmac
+
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import User
 from app.schemas import UserCreate, UserOut
 from app.auth.jwt import hash_password
+from app.rate_limit import limiter
 
+settings = get_settings()
 router = APIRouter(prefix="/admin", tags=["admin"])
-
-# NOTE: In production, protect this with an admin token or remove entirely.
-# For now it's the way to seed users since there's no self-registration.
-
-ADMIN_SECRET = "x2dl-admin-bootstrap"
 
 
 @router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@limiter.limit("5/minute")
 async def create_user(
+    request: Request,
     body: UserCreate,
-    admin_secret: str = Query(default=""),
+    x_admin_secret: str = Header(default="", alias="X-Admin-Secret"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new user (admin only — requires admin_secret query param)."""
-    if admin_secret != ADMIN_SECRET:
+    """Create a new user (admin only — requires X-Admin-Secret header)."""
+    if not x_admin_secret or not hmac.compare_digest(
+        x_admin_secret.encode("utf-8"), settings.ADMIN_SECRET.encode("utf-8")
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid admin secret",
