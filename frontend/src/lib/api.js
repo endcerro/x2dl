@@ -2,6 +2,8 @@
  * Lightweight fetch wrapper replacing axios.
  * Exposes: api.get(url, opts), api.post(url, body, opts), api.delete(url, opts)
  * opts.responseType = "blob" returns raw blob instead of JSON.
+ * opts.onProgress = (received, total) => void  — called during blob transfers.
+ *   `total` is 0 if the server does not send Content-Length.
  * Handles token injection and 401 refresh transparently.
  */
 
@@ -22,7 +24,30 @@ class ApiError extends Error {
   }
 }
 
-async function request(method, url, { body, responseType, _retry } = {}) {
+/**
+ * Stream a Response body, firing onProgress as chunks arrive.
+ * Returns a Blob when complete.
+ */
+async function streamToBlob(res, onProgress) {
+  const contentLength = Number(res.headers.get("Content-Length")) || 0;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.byteLength;
+    onProgress(received, contentLength);
+  }
+
+  // Reconstruct into a single Blob
+  const contentType = res.headers.get("Content-Type") || "application/octet-stream";
+  return new Blob(chunks, { type: contentType });
+}
+
+async function request(method, url, { body, responseType, onProgress, _retry } = {}) {
   const headers = { "Content-Type": "application/json" };
   const token = localStorage.getItem("access_token");
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -38,7 +63,7 @@ async function request(method, url, { body, responseType, _retry } = {}) {
     if (isRefreshing) {
       return new Promise((resolve, reject) => {
         failedQueue.push({ resolve, reject });
-      }).then(() => request(method, url, { body, responseType, _retry: true }));
+      }).then(() => request(method, url, { body, responseType, onProgress, _retry: true }));
     }
 
     isRefreshing = true;
@@ -59,7 +84,7 @@ async function request(method, url, { body, responseType, _retry } = {}) {
       localStorage.setItem("refresh_token", tokens.refresh_token);
       processQueue(null, tokens.access_token);
 
-      return request(method, url, { body, responseType, _retry: true });
+      return request(method, url, { body, responseType, onProgress, _retry: true });
     } catch (err) {
       processQueue(err, null);
       localStorage.removeItem("access_token");
@@ -72,6 +97,7 @@ async function request(method, url, { body, responseType, _retry } = {}) {
   }
 
   if (!res.ok) {
+    // For blob requests that errored, we still need to read as JSON for the error detail
     let errData;
     try {
       errData = await res.json();
@@ -85,7 +111,9 @@ async function request(method, url, { body, responseType, _retry } = {}) {
   if (res.status === 204) return { data: null, status: 204 };
 
   if (responseType === "blob") {
-    const blob = await res.blob();
+    const blob = onProgress
+      ? await streamToBlob(res, onProgress)
+      : await res.blob();
     return { data: blob, status: res.status };
   }
 
