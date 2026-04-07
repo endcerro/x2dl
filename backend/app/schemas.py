@@ -79,3 +79,8 @@ class DownloadSubmitResponse(BaseModel):
     jobs: list[DownloadJobOut]
     is_playlist: bool = False
     track_count: int
+
+
+class ArchiveRequest(BaseModel):
+    """Request to bundle multiple completed jobs into a zip archive."""
+    job_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=50)

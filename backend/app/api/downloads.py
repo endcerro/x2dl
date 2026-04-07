@@ -1,8 +1,10 @@
+import io
 import os
+import zipfile
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +12,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import User, DownloadJob, JobStatus
 from app.schemas import (
+    ArchiveRequest,
     DownloadRequest,
     DownloadJobOut,
     DownloadJobList,
@@ -249,3 +252,85 @@ async def delete_download(
 
     await db.delete(job)
     await db.commit()
+
+
+@router.post("/archive")
+@limiter.limit("10/minute")
+async def download_archive(
+    request: Request,
+    body: ArchiveRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream a zip archive containing the requested completed tracks.
+
+    Security guarantees:
+    - All job IDs are validated as UUIDs by Pydantic.
+    - Every job is checked for ownership (user_id == current user).
+    - Only COMPLETED jobs with a filename are included.
+    - File paths are resolved through _safe_filepath() to prevent path traversal.
+    - Archive is built in-memory; no temp files written to disk.
+    """
+    # Deduplicate while preserving order
+    seen: set[UUID] = set()
+    unique_ids: list[UUID] = []
+    for jid in body.job_ids:
+        if jid not in seen:
+            seen.add(jid)
+            unique_ids.append(jid)
+
+    # Fetch all requested jobs in one query — ownership + status enforced in WHERE
+    result = await db.execute(
+        select(DownloadJob).where(
+            DownloadJob.id.in_(unique_ids),
+            DownloadJob.user_id == user.id,
+            DownloadJob.status == JobStatus.COMPLETED,
+            DownloadJob.is_playlist == False,  # noqa: E712
+        )
+    )
+    jobs = result.scalars().all()
+
+    if not jobs:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No completed tracks found for the given IDs.",
+        )
+
+    # Build the zip in memory
+    buf = io.BytesIO()
+    used_names: dict[str, int] = {}
+
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+        for job in jobs:
+            if not job.filename:
+                continue
+            try:
+                filepath = _safe_filepath(job.filename)
+            except HTTPException:
+                continue
+            if not os.path.exists(filepath):
+                continue  # Silently skip cleaned-up files
+
+            entry_name = os.path.basename(filepath)
+            if entry_name in used_names:
+                used_names[entry_name] += 1
+                base, ext = os.path.splitext(entry_name)
+                entry_name = f"{base} ({used_names[entry_name]}){ext}"
+            else:
+                used_names[entry_name] = 0
+
+            zf.write(filepath, arcname=entry_name)
+
+    if buf.tell() == 0:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="None of the requested files are available on disk. They may have been cleaned up.",
+        )
+
+    buf.seek(0)
+
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="x2dl-archive.zip"'},
+    )
