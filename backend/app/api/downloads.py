@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import zipfile
 from uuid import UUID
 
@@ -25,6 +26,22 @@ from app.rate_limit import limiter
 
 settings = get_settings()
 router = APIRouter(prefix="/downloads", tags=["downloads"])
+
+
+_UUID_PREFIX = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_",
+    re.IGNORECASE,
+)
+
+
+def _client_filename(disk_name: str) -> str:
+    """Strip the leading UUID prefix from a disk filename for client-facing use.
+
+    Disk files are stored as ``{uuid}_{yt-dlp title}.{ext}`` to guarantee
+    uniqueness. The UUID is an internal implementation detail and should never
+    be exposed in Content-Disposition headers or zip entry names.
+    """
+    return _UUID_PREFIX.sub("", os.path.basename(disk_name))
 
 
 def _safe_filepath(filename: str) -> str:
@@ -208,7 +225,7 @@ async def download_file(
 
     return FileResponse(
         filepath,
-        filename=os.path.basename(job.filename),
+        filename=_client_filename(job.filename),
         media_type="application/octet-stream",
     )
 
@@ -311,7 +328,7 @@ async def download_archive(
             if not os.path.exists(filepath):
                 continue  # Silently skip cleaned-up files
 
-            entry_name = os.path.basename(filepath)
+            entry_name = _client_filename(filepath)
             if entry_name in used_names:
                 used_names[entry_name] += 1
                 base, ext = os.path.splitext(entry_name)
