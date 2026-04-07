@@ -78,8 +78,8 @@ services:
       dockerfile: Dockerfile.prod
       args:
         VITE_ENABLE_TEST_SUITE: "false"
-    ports:
-      - "3000:3000"
+    expose:
+      - "80"
     depends_on:
       backend:
         condition: service_healthy

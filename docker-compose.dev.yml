@@ -39,5 +39,7 @@ services:
       dockerfile: Dockerfile  # original dev Dockerfile (Vite dev server)
       args:
         VITE_ENABLE_TEST_SUITE: "true"
+    ports:
+      - "3000:3000"
     volumes:
       - ./frontend/src:/app/src
