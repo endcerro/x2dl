@@ -1,0 +1,43 @@
+# Local development overrides.
+# Use with: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  db:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  backend:
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./backend:/app
+      - downloads:/data/downloads
+    ports:
+      - "8000:8000"
+    environment:
+      - ENV=development
+
+  worker:
+    volumes:
+      - ./backend:/app
+      - downloads:/data/downloads
+    environment:
+      - ENV=development
+
+  beat:
+    volumes:
+      - ./backend:/app
+    environment:
+      - ENV=development
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile  # original dev Dockerfile (Vite dev server)
+      args:
+        VITE_ENABLE_TEST_SUITE: "true"
+    volumes:
+      - ./frontend/src:/app/src
