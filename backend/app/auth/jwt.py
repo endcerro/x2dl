@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import bcrypt
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import select
@@ -63,7 +64,7 @@ def decode_token(token: str, expected_type: str = "access") -> UUID:
                 detail="Invalid token",
             )
         return UUID(user_id)
-    except JWTError:
+    except PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
