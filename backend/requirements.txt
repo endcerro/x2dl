@@ -5,6 +5,7 @@ asyncpg==0.30.0
 alembic==1.14.1
 psycopg2-binary==2.9.10
 celery[redis]==5.4.0
+kombu==5.5.4
 redis==5.2.1
 pydantic==2.10.4
 pydantic-settings==2.7.1
