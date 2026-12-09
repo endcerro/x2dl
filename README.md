@@ -10,12 +10,13 @@ cp .env.example .env
 # Edit .env — change SECRET_KEY at minimum
 
 # 2. Start everything
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 # 3. Create your first user
-curl -X POST "http://localhost:8000/api/admin/users?admin_secret=x2dl-admin-bootstrap" \
+curl -X POST http://localhost:8000/api/admin/users \
+  -H "X-Admin-Secret: x2dl-admin-bootstrap" \
   -H "Content-Type: application/json" \
-  -d '{"username": "dj", "password": "yourpassword"}'
+  -d '{"username": "dj", "password": "at-least-12-chars"}'
 
 # 4. Open the app
 open http://localhost:3000
@@ -37,9 +38,10 @@ open http://localhost:3000
 No self-registration by design. Seed users via the admin endpoint:
 
 ```bash
-curl -X POST "http://localhost:8000/api/admin/users?admin_secret=x2dl-admin-bootstrap" \
+curl -X POST http://localhost:8000/api/admin/users \
+  -H "X-Admin-Secret: x2dl-admin-bootstrap" \
   -H "Content-Type: application/json" \
-  -d '{"username": "friend_name", "password": "their_password"}'
+  -d '{"username": "friend_name", "password": "at-least-12-chars"}'
 ```
 
 ## File Cleanup

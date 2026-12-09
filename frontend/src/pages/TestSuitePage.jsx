@@ -83,7 +83,7 @@ const TEST_DEFS = [
     id: "malformed-url",
     name: "Reject Malformed Input",
     description:
-      'Submits garbage text ("not-a-url-at-all") as a download URL. The API should reject it with HTTP 400. Tests that the URL validation catches completely invalid input before it reaches yt-dlp.',
+      'Submits garbage text ("not-a-url-at-all") as a download URL. The API should reject it with HTTP 422. Tests that request validation catches completely invalid input before it reaches yt-dlp.',
     run: async ({ api, log }) => {
       log("POST /api/downloads with garbage input");
       try {
@@ -92,10 +92,10 @@ const TEST_DEFS = [
       } catch (err) {
         const status = err.response?.status;
         log(`Got ${status}`);
-        if (status === 400) {
+        if (status === 422) {
           return { pass: true, detail: "Correctly rejected malformed input" };
         }
-        return { pass: false, detail: `Expected 400 but got ${status}` };
+        return { pass: false, detail: `Expected 422 but got ${status}` };
       }
     },
   },
